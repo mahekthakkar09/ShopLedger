@@ -1,0 +1,18 @@
+node_modules/
+.DS_Store
+*.bak
+data/*.tmp.json
+
+# Environment and secret files
+.env
+.env.*
+!.env.example
+
+# Private application database
+data/db.json
+
+# Logs
+*.log
+
+# Local backup files
+*.backup
