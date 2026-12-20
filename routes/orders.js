@@ -49,6 +49,7 @@ router.post('/orders', function (req, res) {
       sku: p.sku,
       name: p.name,
       hsn: p.hsn,
+      gstRate: p.gstRate,
       price: p.price,
       qty: q
     });

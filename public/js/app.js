@@ -29,7 +29,17 @@ function post(url, data, cb) {
     }
     cb(x.status, parsed);
   };
+  x.onerror = function () { cb(0, { error: 'Unable to reach the server.' }); };
   x.send(JSON.stringify(data));
+}
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function fmtMoney(n) {
@@ -105,9 +115,9 @@ function renderCatalogTable() {
     var curQty = cartQuantities[p.id] || 0;
 
     html += '<tr>' +
-      '<td><div><span class="sku-code">' + p.sku + '</span><span class="prod-name">' + p.name + '</span></div>' +
-      '<div class="prod-cat">' + p.category + ' · per ' + (p.unit || 'unit') + '</div></td>' +
-      '<td><span class="hsn-badge">HSN ' + p.hsn + '</span><span class="gst-badge">' + p.gstPercent + '% GST</span></td>' +
+      '<td><div><span class="sku-code">' + escapeHtml(p.sku) + '</span><span class="prod-name">' + escapeHtml(p.name) + '</span></div>' +
+      '<div class="prod-cat">' + escapeHtml(p.category) + ' · per ' + escapeHtml(p.unit || 'unit') + '</div></td>' +
+      '<td><span class="hsn-badge">HSN ' + escapeHtml(p.hsn) + '</span><span class="gst-badge">' + p.gstPercent + '% GST</span></td>' +
       '<td class="r"><strong>' + fmtMoney(p.price) + '</strong></td>' +
       '<td class="r">' + stockBadge + reservedNote + '</td>' +
       '<td class="c">' +
@@ -188,7 +198,7 @@ function updateCartPreview() {
   for (var j = 0; j < items.length; j++) {
     var it = items[j];
     miniHtml += '<div class="cart-mini-item">' +
-      '<span>' + it.name + ' &times; ' + it.qty + '</span>' +
+      '<span>' + escapeHtml(it.name) + ' &times; ' + it.qty + '</span>' +
       '<strong>' + fmtMoney(it.price * it.qty) + '</strong>' +
       '</div>';
   }
@@ -221,6 +231,7 @@ function loadProducts() {
   get('/api/products', function (data) {
     if (!data) return;
     allProducts = data;
+    syncProductCategories();
     renderCatalogTable();
     renderInventoryAuditTable();
   });
@@ -267,7 +278,7 @@ function loadOrders() {
     for (var i = 0; i < data.length; i++) {
       var o = data[i];
       var itemSummary = (o.items || []).map(function (it) {
-        return it.name + ' (' + it.qty + ')';
+        return escapeHtml(it.name) + ' (' + it.qty + ')';
       }).join(', ');
 
       var st = o.status || 'completed';
@@ -369,10 +380,10 @@ function renderInventoryAuditTable() {
     }
 
     html += '<tr>' +
-      '<td><span class="sku-code">' + p.sku + '</span></td>' +
-      '<td><strong>' + p.name + '</strong></td>' +
-      '<td>' + p.category + '</td>' +
-      '<td><span class="hsn-badge">' + p.hsn + '</span></td>' +
+      '<td><span class="sku-code">' + escapeHtml(p.sku) + '</span></td>' +
+      '<td><strong>' + escapeHtml(p.name) + '</strong></td>' +
+      '<td>' + escapeHtml(p.category) + '</td>' +
+      '<td><span class="hsn-badge">' + escapeHtml(p.hsn) + '</span></td>' +
       '<td class="r">' + p.gstPercent + '%</td>' +
       '<td class="r">' + fmtMoney(p.price) + '</td>' +
       '<td class="r">' + p.stock + '</td>' +
@@ -452,17 +463,76 @@ document.getElementById('pos-search').oninput = function () {
   renderCatalogTable();
 };
 
-var catButtons = document.querySelectorAll('#pos-categories .cat-pill');
-for (var cIdx = 0; cIdx < catButtons.length; cIdx++) {
-  catButtons[cIdx].onclick = function () {
-    activeCategory = this.getAttribute('data-cat');
-    for (var j = 0; j < catButtons.length; j++) {
-      catButtons[j].className = 'cat-pill';
-    }
-    this.className = 'cat-pill active';
-    renderCatalogTable();
-  };
+function setActiveCategory(category) {
+  activeCategory = category;
+  var buttons = document.querySelectorAll('#pos-categories .cat-pill');
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].className = buttons[i].getAttribute('data-cat') === category ? 'cat-pill active' : 'cat-pill';
+  }
+  renderCatalogTable();
 }
+
+function syncProductCategories() {
+  var container = document.getElementById('pos-categories');
+  var options = document.getElementById('product-category-options');
+  var buttons = container.querySelectorAll('.cat-pill');
+  var known = Object.create(null);
+  for (var i = 0; i < buttons.length; i++) known[buttons[i].getAttribute('data-cat')] = true;
+  options.textContent = '';
+  var listed = Object.create(null);
+  for (var j = 0; j < allProducts.length; j++) {
+    var category = allProducts[j].category;
+    if (!category || listed[category]) continue;
+    listed[category] = true;
+    var option = document.createElement('option');
+    option.value = category;
+    options.appendChild(option);
+    if (!known[category]) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'cat-pill';
+      button.setAttribute('data-cat', category);
+      button.textContent = category;
+      container.appendChild(button);
+      known[category] = true;
+    }
+  }
+}
+
+document.getElementById('pos-categories').onclick = function (event) {
+  var button = event.target.closest('.cat-pill');
+  if (button && this.contains(button)) setActiveCategory(button.getAttribute('data-cat'));
+};
+
+document.getElementById('add-product-form').onsubmit = function (event) {
+  event.preventDefault();
+  var form = this;
+  var message = document.getElementById('add-product-message');
+  var submit = document.getElementById('add-product-submit');
+  var fields = ['name', 'sku', 'category', 'hsn', 'gstRate', 'price', 'stock'];
+  var payload = {};
+  fields.forEach(function (field) {
+    payload[field] = form.elements.namedItem(field).value;
+  });
+  submit.disabled = true;
+  message.className = 'field-hint';
+  message.textContent = 'Saving product...';
+  post('/api/products', payload, function (status, result) {
+    submit.disabled = false;
+    if (status === 201) {
+      form.reset();
+      message.className = 'field-hint ok';
+      message.textContent = 'Product added successfully.';
+      document.getElementById('pos-search').value = '';
+      setActiveCategory('all');
+      loadProducts();
+      loadDashboardSummary();
+    } else {
+      message.className = 'field-hint err';
+      message.textContent = (result && result.error) || 'Could not add product.';
+    }
+  });
+};
 
 var promoChips = document.querySelectorAll('#promo-chips .promo-chip');
 for (var pIdx = 0; pIdx < promoChips.length; pIdx++) {
